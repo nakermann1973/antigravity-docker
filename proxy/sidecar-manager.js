@@ -3,6 +3,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 const EventEmitter = require('node:events');
+const { readHubDiscoveryCsrfToken } = require('./lib/config');
 
 const HOME_DIR = process.env.HOME || '/home/developer';
 const GEMINI_CONFIG_DIR = process.env.GEMINI_CONFIG_DIR || path.join(HOME_DIR, '.gemini/config');
@@ -340,7 +341,12 @@ class SidecarManager extends EventEmitter {
                 res.on('data', chunk => body += chunk);
                 res.on('end', () => {
                     const match = body.match(/"csrfToken":"([^"]+)"/);
-                    resolve(match ? match[1] : '');
+                    if (match) {
+                        resolve(match[1]);
+                        return;
+                    }
+                    // LS >= 2.42.0 redacts csrfToken from HTML and writes it to hub_<port>.json.
+                    resolve(readHubDiscoveryCsrfToken(port));
                 });
             });
             req.on('error', () => resolve(''));

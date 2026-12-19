@@ -1,9 +1,28 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 function isFeatureEnabled(val, defaultVal = true) {
     if (val === undefined || val === null || val === '') return defaultVal;
     const s = String(val).trim().toLowerCase();
     return s === 'true' || s === '1' || s === 'yes' || s === 'on';
+}
+
+// Language Server >= 2.42.0 redacts csrfToken from index.html and writes it to hub_<port>.json.
+function readHubDiscoveryCsrfToken(port, homeDir = process.env.HOME || '/home/developer') {
+    const portStr = String(port ?? '').trim();
+    if (!/^\d+$/.test(portStr)) return '';
+    const portNum = Number(portStr);
+    if (portNum <= 0 || portNum > 65535) return '';
+    const discoveryPath = path.join(homeDir, '.gemini', 'antigravity-cli', 'daemon', `hub_${portNum}.json`);
+    try {
+        const data = JSON.parse(fs.readFileSync(discoveryPath, 'utf8'));
+        if (data && typeof data.csrfToken === 'string') {
+            return data.csrfToken.trim();
+        }
+    } catch (e) {}
+    return '';
 }
 
 const LISTEN_PORT = parseInt(process.env.AGY_PORT || '4400', 10);
@@ -20,6 +39,7 @@ const TRUST_PROXY = isFeatureEnabled(process.env.TRUST_PROXY, false);
 
 module.exports = {
     isFeatureEnabled,
+    readHubDiscoveryCsrfToken,
     LISTEN_PORT,
     AGY_HUB_PORT,
     AUTH_PASSWORD,

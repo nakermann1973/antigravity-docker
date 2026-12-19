@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { readHubDiscoveryCsrfToken } = require('./config');
 const { replaceFaviconInHtml } = require('./favicon');
 const { renderServiceStartingPage } = require('./pages');
 const { INJECTED_UI_STYLES, buildInjectedScript, buildPreInitScript } = require('./ui-injection');
@@ -64,6 +65,13 @@ function setTrackedModel(key, modelConfig, map = activeConversationModels) {
         }
     }
     map.set(key, modelConfig);
+}
+
+function injectHubCsrfToken(html, csrfToken) {
+    if (!html || !csrfToken) return html;
+    // Escape '<' so a token can never break out of the inline <script> tag.
+    const tokenJson = JSON.stringify(csrfToken).replace(/</g, '\\u003c');
+    return html.replace(/"csrfToken"\s*:\s*""/, () => `"csrfToken":${tokenJson}`);
 }
 
 // Modern Web standard reverse proxy handler for Hono & Bun
@@ -167,6 +175,13 @@ async function proxyWebRequest(c, targetPort, targetPath, options = {}) {
         }
         resHeaders.set('x-accel-buffering', 'no');
 
+        // Browsers ignore Cross-Origin-Opener-Policy on plain HTTP non-localhost origins and log console warnings.
+        const isHttps = c.req.header('x-forwarded-proto') === 'https' || parsedUrl.protocol === 'https:';
+        const isLocalhost = parsedUrl.hostname === 'localhost' || parsedUrl.hostname === '127.0.0.1' || parsedUrl.hostname === '[::1]';
+        if (!isHttps && !isLocalhost) {
+            resHeaders.delete('cross-origin-opener-policy');
+        }
+
         const allowedOrigins = process.env.ALLOWED_ORIGINS
             ? new Set(process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()))
             : null;
@@ -198,9 +213,13 @@ async function proxyWebRequest(c, targetPort, targetPath, options = {}) {
             } else if (isIde) {
                 html = replaceFaviconInHtml(html);
             } else if (isUpstream) {
-                const csrfMatch = html.match(/"csrfToken":"([^"]+)"/);
-                if (csrfMatch && sidecarManager) {
-                    sidecarManager.setCsrfToken(csrfMatch[1]);
+                const csrfMatch = html.match(/"csrfToken"\s*:\s*"([^"]+)"/);
+                const activeCsrfToken = csrfMatch ? csrfMatch[1] : readHubDiscoveryCsrfToken(targetPort);
+                if (!csrfMatch && activeCsrfToken) {
+                    html = injectHubCsrfToken(html, activeCsrfToken);
+                }
+                if (activeCsrfToken && sidecarManager) {
+                    sidecarManager.setCsrfToken(activeCsrfToken);
                 }
 
                 html = replaceFaviconInHtml(html);
@@ -491,6 +510,7 @@ module.exports = {
     HOP_BY_HOP_HEADERS,
     isSpaRoute,
     isModelProcedure,
+    injectHubCsrfToken,
     handleWebSocketClientMessage,
     handleWebSocketUpstreamMessage,
     proxyWebRequest,
